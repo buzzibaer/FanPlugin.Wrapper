@@ -24,15 +24,49 @@ namespace FanPlugin.Wrapper.Tests
             using (var server = new LoopbackServer())
             {
                 var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
-                Assert.AreEqual("Command successfull", fan.playVideoWithId("7"));
-                Assert.AreEqual("[\"a.bin\",\"D6.bin\"]", fan.getFileListFromFan());
+                Assert.AreEqual("Command successfull", fan.playVideoWithId("5"));
+                Assert.AreEqual("[\"a.bin\",\"你好.bin\"]", fan.getFileListFromFan());
                 Assert.AreEqual("{\"code\":0,\"current\":\"D6.bin\",\"state\":\"ing\"}", fan.getPlaybackStatus());
                 Assert.IsTrue(server.Requests.Contains("GET /ctrl/session HTTP/1.1"));
                 Assert.IsTrue(server.Requests.Contains("GET /info HTTP/1.1"));
-                Assert.IsTrue(server.Requests.Contains("GET /DCIM/D7.bin?act=play HTTP/1.1"));
+                Assert.IsTrue(server.Requests.Contains("GET /DCIM/000005.bin?act=play HTTP/1.1"));
                 Assert.IsTrue(server.Requests.Contains("GET /DCIM HTTP/1.1"));
                 Assert.IsTrue(server.Requests.Contains("GET /ctrl/play?action=status HTTP/1.1"));
                 Assert.IsFalse(server.Requests.Contains("POST "));
+            }
+        }
+
+        [TestMethod]
+        public void MalformedAndRejectedResponsesAreErrorsNotEmptySuccess()
+        {
+            using (var server = new LoopbackServer())
+            {
+                var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
+                server.BodyFor = path => path == "/DCIM" ? "{\"code\":2,\"files\":[]}" : "{\"code\":0}";
+                StringAssert.StartsWith(fan.getFileListFromFan(), "Network error:");
+                server.BodyFor = path => path == "/ctrl/session" ? "{}" : "not json";
+                StringAssert.StartsWith(fan.playVideoWithId("1"), "Network error:");
+            }
+        }
+
+        [TestMethod]
+        public void ReusesSessionUntilSettingsChangeAndRebootstrapsAfterError()
+        {
+            using (var server = new LoopbackServer())
+            {
+                var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
+                fan.getPlaybackStatus();
+                int firstCount = server.RequestCount;
+                fan.getPlaybackStatus();
+                Assert.AreEqual(firstCount + 1, server.RequestCount);
+                server.StatusCode = 503;
+                StringAssert.StartsWith(fan.getFileListFromFan(), "Network error: HTTP 503");
+                server.StatusCode = 200;
+                fan.getPlaybackStatus();
+                Assert.AreEqual(firstCount + 5, server.RequestCount);
+                fan.SocketTimeoutMs = 3100;
+                fan.getPlaybackStatus();
+                Assert.AreEqual(firstCount + 8, server.RequestCount);
             }
         }
 
@@ -54,6 +88,8 @@ namespace FanPlugin.Wrapper.Tests
             public int Port { get; private set; }
             public int StatusCode = 200;
             public string Requests = "";
+            public Func<string, string> BodyFor;
+            public int RequestCount;
 
             public LoopbackServer()
             {
@@ -85,11 +121,11 @@ namespace FanPlugin.Wrapper.Tests
                             if (n >= 4 && bytes[n - 4] == 13 && bytes[n - 3] == 10 && bytes[n - 2] == 13 && bytes[n - 1] == 10) break;
                         }
                         string request = System.Text.Encoding.ASCII.GetString(bytes.ToArray());
-                        lock (this) Requests += request;
+                        lock (this) { Requests += request; RequestCount++; }
                         string path = request.Split(' ')[1];
-                        string body = StatusCode == 503 ? "unavailable"
+                        string body = BodyFor != null ? BodyFor(path) : StatusCode == 503 ? "unavailable"
                             : path == "/ctrl/session" || path == "/info" ? "{\"code\":0}"
-                            : path == "/DCIM" ? "{\"code\":0,\"files\":[\"612e62696e\",\"44362e62696e\"]}"
+                            : path == "/DCIM" ? "{\"code\":0,\"files\":[\"612e62696e\",\"c4e3bac32e62696e\"]}"
                             : path == "/ctrl/play?action=status" ? "{\"code\":0,\"current\":\"44362e62696e\",\"state\":\"ing\"}"
                             : "{\"code\":0}";
                         byte[] payload = System.Text.Encoding.UTF8.GetBytes(body);

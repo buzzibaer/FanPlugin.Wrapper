@@ -2,8 +2,9 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
-using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 
 namespace FanPlugin.Wrapper
 {
@@ -12,6 +13,8 @@ namespace FanPlugin.Wrapper
     {
         public const string DefaultServerIp = "192.168.4.1";
         public const int DefaultServerPort = 80;
+        private const int MaximumResponseBytes = 1024 * 1024;
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
         private string serverIp = DefaultServerIp;
         private int serverPort = DefaultServerPort;
         private int connectTimeoutMs = 3000;
@@ -31,7 +34,7 @@ namespace FanPlugin.Wrapper
             try
             {
                 EnsureSession();
-                Get("/DCIM/D" + id.ToString(CultureInfo.InvariantCulture) + ".bin?act=play");
+                IDictionaryResult(Get("/DCIM/" + id.ToString("D6", CultureInfo.InvariantCulture) + ".bin?act=play"));
                 return "Command successfull";
             }
             catch (Exception ex) { Reset(); return NetworkError(ex); }
@@ -42,16 +45,17 @@ namespace FanPlugin.Wrapper
             try
             {
                 EnsureSession();
-                string json = Get("/DCIM");
-                Match match = Regex.Match(json, "\"files\"\\s*:\\s*\\[(.*?)\\]", RegexOptions.Singleline);
-                if (!match.Success) return "[]";
+                var response = IDictionaryResult(Get("/DCIM"));
+                object[] files = response.ContainsKey("files") ? response["files"] as object[] : null;
+                if (files == null) throw new InvalidDataException("Device file list is missing.");
                 var names = new System.Collections.Generic.List<string>();
-                foreach (Match item in Regex.Matches(match.Groups[1].Value, "\"((?:\\\\.|[^\"])*)\""))
+                foreach (object file in files)
                 {
-                    string value = item.Groups[1].Value;
-                    names.Add(DecodeName(value));
+                    string encoded = file as string;
+                    if (encoded == null) throw new InvalidDataException("Invalid device file entry.");
+                    names.Add(DecodeName(encoded));
                 }
-                return "[" + string.Join(",", names.ConvertAll(name => "\"" + Escape(name) + "\"").ToArray()) + "]";
+                return Json.Serialize(names);
             }
             catch (Exception ex) { Reset(); return NetworkError(ex); }
         }
@@ -61,12 +65,11 @@ namespace FanPlugin.Wrapper
             try
             {
                 EnsureSession();
-                string json = Get("/ctrl/play?action=status");
-                Match current = Regex.Match(json, "\"current\"\\s*:\\s*\"([^\"]*)\"");
-                if (!current.Success) return json;
-                string decoded = DecodeName(current.Groups[1].Value);
-                return json.Substring(0, current.Groups[1].Index) + decoded
-                    + json.Substring(current.Groups[1].Index + current.Groups[1].Length);
+                var status = IDictionaryResult(Get("/ctrl/play?action=status"));
+                object current;
+                if (status.TryGetValue("current", out current) && current is string)
+                    status["current"] = DecodeName((string)current);
+                return Json.Serialize(status);
             }
             catch (Exception ex) { Reset(); return NetworkError(ex); }
         }
@@ -74,11 +77,12 @@ namespace FanPlugin.Wrapper
         private void EnsureSession()
         {
             if (sessionReady && sessionEndpoint == Endpoint) return;
+            IPAddress address;
+            if (!IPAddress.TryParse(serverIp, out address) || serverPort < 1 || serverPort > 65535)
+                throw new InvalidOperationException("ServerIp must be a literal IP address and ServerPort must be 1..65535.");
             if (connectTimeoutMs <= 0 || socketTimeoutMs <= 0) throw new InvalidOperationException("Timeout values must be positive.");
-            string session = Get("/ctrl/session");
-            if (!HasSuccessCode(session)) throw new InvalidDataException("Session request rejected.");
-            string info = Get("/info");
-            if (!HasSuccessCode(info)) throw new InvalidDataException("Device info request rejected.");
+            IDictionaryResult(Get("/ctrl/session"));
+            IDictionaryResult(Get("/info"), allowMissingCode: true);
             sessionEndpoint = Endpoint;
             sessionReady = true;
         }
@@ -88,38 +92,72 @@ namespace FanPlugin.Wrapper
         {
             var request = (HttpWebRequest)WebRequest.Create("http://" + serverIp + ":" + serverPort.ToString(CultureInfo.InvariantCulture) + path);
             request.Method = "GET";
-            request.Timeout = Math.Min(connectTimeoutMs, socketTimeoutMs);
+            request.Timeout = connectTimeoutMs;
             request.ReadWriteTimeout = socketTimeoutMs;
             request.Proxy = null;
-            using (var response = (HttpWebResponse)request.GetResponse())
-            using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
-                return reader.ReadToEnd();
+            request.AllowAutoRedirect = false;
+            try
+            {
+                using (var response = (HttpWebResponse)request.GetResponse())
+                using (var input = response.GetResponseStream())
+                using (var output = new MemoryStream())
+                {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
+                    {
+                        if (output.Length + count > MaximumResponseBytes) throw new InvalidDataException("HTTP response exceeds 1 MiB.");
+                        output.Write(buffer, 0, count);
+                    }
+                    return Encoding.UTF8.GetString(output.ToArray());
+                }
+            }
+            catch (WebException exception)
+            {
+                if (exception.Response != null)
+                {
+                    var response = exception.Response as HttpWebResponse;
+                    int status = response == null ? 0 : (int)response.StatusCode;
+                    exception.Response.Dispose();
+                    if (status != 0) throw new InvalidDataException("HTTP " + status.ToString(CultureInfo.InvariantCulture));
+                }
+                throw;
+            }
         }
 
-        private static bool HasSuccessCode(string json) { return Regex.IsMatch(json, "\"code\"\\s*:\\s*0(?:\\s*[,}])"); }
+        private static System.Collections.Generic.Dictionary<string, object> IDictionaryResult(string json, bool allowMissingCode = false)
+        {
+            var data = Json.DeserializeObject(json) as System.Collections.Generic.Dictionary<string, object>;
+            if (data == null) throw new InvalidDataException("Invalid JSON response.");
+            object code;
+            if (!data.TryGetValue("code", out code))
+            {
+                if (allowMissingCode) return data;
+                throw new InvalidDataException("Response code is missing.");
+            }
+            if (!(code is int) || (int)code != 0) throw new InvalidDataException("Device rejected HTTP command.");
+            return data;
+        }
+
+        private static string DecodeName(string hex)
+        {
+            if ((hex.Length & 1) != 0) throw new InvalidDataException("Invalid hex file name.");
+            byte[] bytes = new byte[hex.Length / 2];
+            for (int i = 0; i < bytes.Length; i++)
+                bytes[i] = byte.Parse(hex.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return Encoding.GetEncoding(936).GetString(bytes);
+        }
+
         private void Reset() { sessionReady = false; sessionEndpoint = null; }
         private static string NetworkError(Exception ex)
         {
             var web = ex as WebException;
             if (web != null && web.Status == WebExceptionStatus.Timeout) return "Network timeout: read/write";
+            if (ex is InvalidDataException && ex.Message.StartsWith("HTTP ", StringComparison.Ordinal)) return "Network error: " + ex.Message;
             if (ex is InvalidOperationException) return "Network error: " + ex.Message;
             if (web != null && web.Response != null) return "Network error: HTTP " + (int)((HttpWebResponse)web.Response).StatusCode;
-            return "Network error: " + ex.Message;
+            var socket = ex as SocketException;
+            return "Network error: " + (socket == null ? ex.Message : socket.SocketErrorCode.ToString());
         }
-
-        private static string DecodeName(string name)
-        {
-            if ((name.Length & 1) != 0 || name.Length == 0) return name;
-            try
-            {
-                byte[] bytes = new byte[name.Length / 2];
-                for (int i = 0; i < bytes.Length; i++) bytes[i] = byte.Parse(name.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                string decoded = Encoding.UTF8.GetString(bytes);
-                return decoded.IndexOf('\uFFFD') >= 0 ? name : decoded;
-            }
-            catch { return name; }
-        }
-
-        private static string Escape(string value) { return value.Replace("\\", "\\\\").Replace("\"", "\\\""); }
     }
 }
