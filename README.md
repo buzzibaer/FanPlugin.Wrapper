@@ -130,15 +130,15 @@ var FAN_HARDWARE_VERSION = 2;
 - `20320` selects `Fan20320` (`FanPlugin.Wrapper.Fan20320`), which uses the Android-app protocol at `192.168.4.1:20320`. It selects an existing file by the numeric ID in its six-digit filename: `playVideoWithId(5)` selects `000005.bin`. The wrapper sends the fan's internal file-list position; callers must not pass that position. Media upload is not implemented.
 - `80` selects `FanHttp` (`FanPlugin.Wrapper.FanHttp`) at `192.168.4.1:80`. `playVideoWithId(5)` selects the existing `000005.bin`; media upload is not implemented.
 
-Physical hardware verification has not been performed for the newer implementations.
+`FanV3`, `Fan20320`, and `FanHttp` have not been verified with physical hardware.
 
-The PupScript uses the selected implementation for startup and all configured table/ROM events. Only versions 2 and 3 select single-video playback mode on startup. Each class keeps its own default address and port. Leave optional overrides empty/zero to use the selected class defaults, or set them near the top of the script to override the endpoint and timeouts:
+The PupScript uses the selected implementation for startup and all configured table/ROM events. Only versions 2 and 3 select single-video playback mode on startup. Each class keeps its own default address and port. The default connect and read/write timeouts are 3000 ms. Leave optional overrides empty/zero to use the selected class defaults, or set them near the top of the script to override the endpoint and timeouts:
 
 ```js
-var FAN_SERVER_IP_OVERRIDE = "192.168.4.1";
-var FAN_SERVER_PORT_OVERRIDE = 5233;
-var FAN_CONNECT_TIMEOUT_OVERRIDE = 3000;
-var FAN_SOCKET_TIMEOUT_OVERRIDE = 3000;
+var FAN_SERVER_IP_OVERRIDE = "";
+var FAN_SERVER_PORT_OVERRIDE = 0;
+var FAN_CONNECT_TIMEOUT_OVERRIDE = 0;
+var FAN_SOCKET_TIMEOUT_OVERRIDE = 0;
 ```
 
 Invalid video IDs (anything other than a decimal value from `0` to `99`) are rejected before the wrapper contacts the fan or updates playback history. Network failures and timeouts are returned to PupScript callers as error strings.
