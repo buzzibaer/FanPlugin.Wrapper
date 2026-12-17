@@ -54,6 +54,72 @@ namespace FanPlugin.Wrapper.Tests
             StringAssert.StartsWith(result, "Network error:");
         }
 
+        [TestMethod]
+        public void ReadResponse_ReassemblesFragmentedAndLargeTerminatedFrame()
+        {
+            AssertResponseFrame("c31c400000a4a8c2e3", "a4a8c2e3");
+        }
+
+        [TestMethod]
+        public void ReadResponse_RejectsEmptyAndTruncatedFrames()
+        {
+            AssertResponseFailure("");
+            AssertResponseFailure("partial");
+        }
+
+        private static void AssertResponseFrame(string request, string ending)
+        {
+            string response = new string('x', 2048) + ending;
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            {
+                listener.Start();
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                Task server = Task.Run(() =>
+                {
+                    using (TcpClient client = listener.AcceptTcpClient())
+                    using (NetworkStream stream = client.GetStream())
+                    {
+                        byte[] bytes = System.Text.Encoding.ASCII.GetBytes(response);
+                        stream.Write(bytes, 0, 17);
+                        stream.Flush();
+                        Thread.Sleep(20);
+                        stream.Write(bytes, 17, bytes.Length - 17);
+                        Thread.Sleep(500);
+                    }
+                });
+                FanTcpResult result = FanTcpTransport.Send("127.0.0.1", port, 1000, 1000, request, true);
+                Assert.IsTrue(result.Succeeded, result.Error);
+                Assert.AreEqual(response, result.Value);
+                listener.Stop();
+                Assert.IsTrue(server.Wait(2000));
+            }
+        }
+
+        private static void AssertResponseFailure(string response)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            {
+                listener.Start();
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                Task server = Task.Run(() =>
+                {
+                    using (TcpClient client = listener.AcceptTcpClient())
+                    using (NetworkStream stream = client.GetStream())
+                    {
+                        byte[] request = new byte[128];
+                        stream.Read(request, 0, request.Length);
+                        byte[] bytes = System.Text.Encoding.ASCII.GetBytes(response);
+                        if (bytes.Length > 0) stream.Write(bytes, 0, bytes.Length);
+                    }
+                });
+                FanTcpResult result = FanTcpTransport.Send("127.0.0.1", port, 1000, 1000, "request", true);
+                Assert.IsFalse(result.Succeeded);
+                Assert.IsNotNull(result.Error);
+                Assert.IsTrue(server.Wait(2000));
+                listener.Stop();
+            }
+        }
+
         private static void AssertComConfiguration(Type type)
         {
             Assert.IsTrue(Marshal.IsTypeVisibleFromCom(type));

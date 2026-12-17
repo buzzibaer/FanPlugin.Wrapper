@@ -6,13 +6,13 @@ namespace FanPlugin.Wrapper.Tests
     public class FanVersionTests
     {
         [TestMethod]
-        public void AssemblyAndFileVersions_Are0500()
+        public void AssemblyAndFileVersions_Are0510()
         {
             var assembly = typeof(Fan).Assembly;
-            Assert.AreEqual("0.5.0.0", assembly.GetName().Version.ToString());
+            Assert.AreEqual("0.5.1.0", assembly.GetName().Version.ToString());
             var fileVersion = (System.Reflection.AssemblyFileVersionAttribute)
                 System.Attribute.GetCustomAttribute(assembly, typeof(System.Reflection.AssemblyFileVersionAttribute));
-            Assert.AreEqual("0.5.0.0", fileVersion.Version);
+            Assert.AreEqual("0.5.1.0", fileVersion.Version);
         }
     }
 }

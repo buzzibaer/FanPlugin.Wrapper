@@ -3,6 +3,7 @@ using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using System.Diagnostics;
 
 namespace FanPlugin.Wrapper
 {
@@ -32,6 +33,7 @@ namespace FanPlugin.Wrapper
 
     internal static class FanTcpTransport
     {
+        private const int MaximumResponseSize = 64 * 1024;
         internal static FanTcpResult Send(
             string serverIp,
             int serverPort,
@@ -83,9 +85,32 @@ namespace FanPlugin.Wrapper
                             return FanTcpResult.Success("Command successfull");
                         }
 
-                        data = new byte[1024];
-                        int bytes = stream.Read(data, 0, data.Length);
-                        return FanTcpResult.Success(Encoding.ASCII.GetString(data, 0, bytes));
+                        string terminator = message != null && message.Contains("bfb5d2a2")
+                            ? "bfb5d2a2"
+                            : message != null && message.Contains("a4a8c2e3") ? "a4a8c2e3" : null;
+                        if (terminator == null)
+                        {
+                            return FanTcpResult.Failure("Network error: Unknown response framing.");
+                        }
+
+                        byte[] marker = Encoding.ASCII.GetBytes(terminator);
+                        using (var response = new MemoryStream())
+                        {
+                            var buffer = new byte[1024];
+                            var deadline = Stopwatch.StartNew();
+                            while (response.Length < MaximumResponseSize)
+                            {
+                                int remaining = socketTimeoutMs - (int)deadline.ElapsedMilliseconds;
+                                if (remaining <= 0) return FanTcpResult.Failure("Network timeout: read");
+                                stream.ReadTimeout = remaining;
+                                int bytes = stream.Read(buffer, 0, Math.Min(buffer.Length, MaximumResponseSize - (int)response.Length));
+                                if (bytes == 0) return FanTcpResult.Failure("Network error: Empty or truncated response.");
+                                response.Write(buffer, 0, bytes);
+                                if (EndsWith(response, marker))
+                                    return FanTcpResult.Success(Encoding.ASCII.GetString(response.ToArray()));
+                            }
+                            return FanTcpResult.Failure("Network error: Response exceeds 64 KiB.");
+                        }
                     }
                 }
                 catch (ArgumentNullException e)
@@ -125,6 +150,16 @@ namespace FanPlugin.Wrapper
                     }
                 }
             }
+        }
+
+        private static bool EndsWith(MemoryStream stream, byte[] marker)
+        {
+            if (stream.Length < marker.Length) return false;
+            byte[] buffer = stream.GetBuffer();
+            int offset = (int)stream.Length - marker.Length;
+            for (int i = 0; i < marker.Length; i++)
+                if (buffer[offset + i] != marker[i]) return false;
+            return true;
         }
 
         private static SocketException FindSocketException(Exception exception)

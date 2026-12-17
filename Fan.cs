@@ -1,5 +1,4 @@
 ﻿using System;
-using System.IO.MemoryMappedFiles;
 using System.Net.Sockets;
 
 namespace FanPlugin.Wrapper
@@ -286,6 +285,10 @@ namespace FanPlugin.Wrapper
         public int ConnectTimeoutMs { get; set; } = 3000;
         /// <summary>Maximum time for a TCP read or write, in milliseconds.</summary>
         public int SocketTimeoutMs { get; set; } = 3000;
+        private string historyServerIp = DefaultServerIp;
+        private int historyServerPort = DefaultServerPort;
+        private int? previousVideoId;
+        private int? actualVideoId;
         private static String getFileList = "38";
         private static String playlast = "33";
         //private static String powerOff = "94";
@@ -308,33 +311,13 @@ namespace FanPlugin.Wrapper
                 return "Invalid videoID";
             }
 
-            SharedMemory<SharedData> shmem = new SharedMemory<SharedData>("Shem",32);
-
-            if (!shmem.Open()) return "fail";
-
-            SharedData data = new SharedData();
-
-            // Read from shared memory
-            data = shmem.Data;
-
-
-            // Change some data
-            data.last = data.actual;
-            data.actual = parsedVideoId;
-
             String command = "c0eeb7c9baa3020000000014cc" + playFile + DEFAULT_HAS_2_DATA_LENTH + intTo2Str(parsedVideoId) + end;
-            String result = connect(command);
-            if (result.StartsWith("Network error:"))
-            {
-                shmem.Close();
-                return result;
-            }
-
-            // Record playback history only after the command was sent.
-            shmem.Data = data;
-            shmem.Close();
-
-            return "NEW ID = " + data.actual + " Old ID = " + data.last;
+            ResetHistoryForEndpointChange();
+            FanTcpResult result = Send(command);
+            if (!result.Succeeded) return result.Error;
+            previousVideoId = actualVideoId;
+            actualVideoId = parsedVideoId;
+            return "NEW ID = " + actualVideoId + " Old ID = " + (previousVideoId ?? 0);
         }
 
         public String selectSingleVideoPlaybackMode() { 
@@ -367,25 +350,24 @@ namespace FanPlugin.Wrapper
         }
 
         public String playOldFromFan() {
+            ResetHistoryForEndpointChange();
+            if (!previousVideoId.HasValue) return "No previous video ID";
+            String command = "c0eeb7c9baa3020000000014cc" + playFile + DEFAULT_HAS_2_DATA_LENTH + intTo2Str(previousVideoId.Value) + end;
+            return connect(command);
+        }
 
-            SharedMemory<SharedData> shmem = new SharedMemory<SharedData>("Shem", 32);
+        private void ResetHistoryForEndpointChange()
+        {
+            if (historyServerPort == ServerPort && string.Equals(historyServerIp, ServerIp, StringComparison.Ordinal)) return;
+            historyServerIp = ServerIp;
+            historyServerPort = ServerPort;
+            previousVideoId = null;
+            actualVideoId = null;
+        }
 
-            if (!shmem.Open()) return "fail";
-
-            SharedData data = new SharedData();
-
-            // Read from shared memory
-            data = shmem.Data;
-      
-            // Write back to shared memory
-            shmem.Data = data;
-
-            // Close shared memory
-            shmem.Close();
-
-            String command = "c0eeb7c9baa3020000000014cc" + playFile + DEFAULT_HAS_2_DATA_LENTH + intTo2Str(data.last) + end;
-            connect(command);
-            return connect("Old ID = " + data.last);
+        private FanTcpResult Send(string command)
+        {
+            return FanTcpTransport.Send(ServerIp, ServerPort, ConnectTimeoutMs, SocketTimeoutMs, command, false);
         }
 
         private static String intTo2Str(int i)

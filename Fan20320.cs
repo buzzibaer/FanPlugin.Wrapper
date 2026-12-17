@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Net.Sockets;
 using System.Threading;
+using System.Diagnostics;
 
 namespace FanPlugin.Wrapper
 {
@@ -18,6 +19,7 @@ namespace FanPlugin.Wrapper
         private int serverPort = DefaultServerPort;
         private int connectTimeoutMs = 3000;
         private int socketTimeoutMs = 3000;
+        private Stopwatch handshakeTimer;
 
         public string ServerIp
         {
@@ -129,10 +131,11 @@ namespace FanPlugin.Wrapper
                 {
                     if (!connectWaitHandle.WaitOne(ConnectTimeoutMs))
                     {
+                        TcpClient timedOutClient = client;
                         CloseSession();
                         try
                         {
-                            client.EndConnect(connectAttempt);
+                            timedOutClient.EndConnect(connectAttempt);
                         }
                         catch
                         {
@@ -153,9 +156,13 @@ namespace FanPlugin.Wrapper
                 stream.WriteTimeout = SocketTimeoutMs;
                 byte[] request = System.Text.Encoding.ASCII.GetBytes("C0EEB7C9BAA3C0EEBDF9E5B7");
                 stream.Write(request, 0, request.Length);
+                handshakeTimer = Stopwatch.StartNew();
 
                 while (true)
                 {
+                    if (handshakeTimer.ElapsedMilliseconds >= SocketTimeoutMs)
+                        throw new IOException("The file-list handshake timed out.");
+                    stream.ReadTimeout = Math.Max(1, SocketTimeoutMs - (int)handshakeTimer.ElapsedMilliseconds);
                     byte[] response = ReadFrame();
                     string[] receivedFiles;
                     if (Fan20320Protocol.TryParseFileList(response, out receivedFiles))
@@ -163,7 +170,7 @@ namespace FanPlugin.Wrapper
                         files = receivedFiles;
                         return null;
                     }
-                    if (response[15] == (byte)'i')
+                    if (response.Length <= 15 || response[15] == (byte)'i')
                     {
                         throw new InvalidDataException("Invalid response frame.");
                     }
@@ -212,6 +219,12 @@ namespace FanPlugin.Wrapper
             int offset = 0;
             while (offset < length)
             {
+                if (handshakeTimer != null)
+                {
+                    int remaining = SocketTimeoutMs - (int)handshakeTimer.ElapsedMilliseconds;
+                    if (remaining <= 0) throw new IOException("The file-list handshake timed out.");
+                    stream.ReadTimeout = remaining;
+                }
                 int count = stream.Read(data, offset, length - offset);
                 if (count == 0)
                 {
