@@ -128,10 +128,11 @@ var FAN_HARDWARE_VERSION = 2;
 - `2` selects `Fan` (`FanPlugin.Wrapper.Fan`, Version 2 hardware). Its default endpoint is `192.168.4.1:5233`.
 - `3` selects `FanV3` (`FanPlugin.Wrapper.FanV3`, Version 3 hardware). Its default endpoint is `192.168.4.1:5233`.
 - `20320` selects `Fan20320` (`FanPlugin.Wrapper.Fan20320`), which uses the Android-app protocol at `192.168.4.1:20320`. It selects an existing file by the numeric ID in its six-digit filename: `playVideoWithId(5)` selects `000005.bin`. The wrapper sends the fan's internal file-list position; callers must not pass that position. Media upload is not implemented.
+- `80` selects `FanHttp` (`FanPlugin.Wrapper.FanHttp`) at `192.168.4.1:80`. `playVideoWithId(5)` selects the existing `000005.bin`; media upload is not implemented.
 
-`FanV3` and `Fan20320` have not yet been verified with physical hardware.
+Physical hardware verification has not been performed for the newer implementations.
 
-The PupScript uses the selected implementation for startup and all configured table/ROM events. Each class keeps its own version-specific default address and port. Both variants use a default connect timeout of 3000 ms and read/write timeout of 3000 ms. Leave optional overrides empty/zero to use the selected class defaults, or set them near the top of the script to override the endpoint and timeouts:
+The PupScript uses the selected implementation for startup and all configured table/ROM events. Only versions 2 and 3 select single-video playback mode on startup. Each class keeps its own default address and port. Leave optional overrides empty/zero to use the selected class defaults, or set them near the top of the script to override the endpoint and timeouts:
 
 ```js
 var FAN_SERVER_IP_OVERRIDE = "192.168.4.1";
@@ -142,7 +143,7 @@ var FAN_SOCKET_TIMEOUT_OVERRIDE = 3000;
 
 Invalid video IDs (anything other than a decimal value from `0` to `99`) are rejected before the wrapper contacts the fan or updates playback history. Network failures and timeouts are returned to PupScript callers as error strings.
 
-Both classes are included in the wrapper project; make sure the registered `FanPlugin.Wrapper.dll` is built from a version that includes `FanV3.cs` before selecting version `3`.
+After updating the wrapper DLL, re-register it with RegAsm and install the updated PupScript before selecting version `80`.
 
 Edit the Script for the bin file you want to select on your fan.
 
