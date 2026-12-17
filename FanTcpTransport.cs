@@ -7,6 +7,47 @@ using System.Diagnostics;
 
 namespace FanPlugin.Wrapper
 {
+    internal sealed class FanPlaybackHistory
+    {
+        private string serverIp;
+        private int serverPort;
+        private int? previousVideoId;
+        private int? actualVideoId;
+
+        internal FanPlaybackHistory(string serverIp, int serverPort)
+        {
+            this.serverIp = serverIp;
+            this.serverPort = serverPort;
+        }
+
+        internal void EndpointChanged(string newServerIp, int newServerPort)
+        {
+            if (serverPort == newServerPort && string.Equals(serverIp, newServerIp, StringComparison.Ordinal)) return;
+            serverIp = newServerIp;
+            serverPort = newServerPort;
+            previousVideoId = null;
+            actualVideoId = null;
+        }
+
+        internal void Record(int videoId)
+        {
+            previousVideoId = actualVideoId;
+            actualVideoId = videoId;
+        }
+
+        internal bool TryGetPrevious(out int videoId)
+        {
+            videoId = previousVideoId.GetValueOrDefault();
+            return previousVideoId.HasValue;
+        }
+
+        internal bool TryGetActual(out int videoId)
+        {
+            videoId = actualVideoId.GetValueOrDefault();
+            return actualVideoId.HasValue;
+        }
+    }
+
     internal sealed class FanTcpResult
     {
         private FanTcpResult(bool succeeded, string value, string error)
@@ -40,7 +81,8 @@ namespace FanPlugin.Wrapper
             int connectTimeoutMs,
             int socketTimeoutMs,
             string message,
-            bool readResponse)
+            bool readResponse,
+            string responseTerminator = null)
         {
             if (connectTimeoutMs <= 0 || socketTimeoutMs <= 0)
             {
@@ -85,15 +127,12 @@ namespace FanPlugin.Wrapper
                             return FanTcpResult.Success("Command successfull");
                         }
 
-                        string terminator = message != null && message.Contains("bfb5d2a2")
-                            ? "bfb5d2a2"
-                            : message != null && message.Contains("a4a8c2e3") ? "a4a8c2e3" : null;
-                        if (terminator == null)
+                        if (string.IsNullOrEmpty(responseTerminator))
                         {
                             return FanTcpResult.Failure("Network error: Unknown response framing.");
                         }
 
-                        byte[] marker = Encoding.ASCII.GetBytes(terminator);
+                        byte[] marker = Encoding.ASCII.GetBytes(responseTerminator);
                         using (var response = new MemoryStream())
                         {
                             var buffer = new byte[1024];
@@ -105,9 +144,13 @@ namespace FanPlugin.Wrapper
                                 stream.ReadTimeout = remaining;
                                 int bytes = stream.Read(buffer, 0, Math.Min(buffer.Length, MaximumResponseSize - (int)response.Length));
                                 if (bytes == 0) return FanTcpResult.Failure("Network error: Empty or truncated response.");
+                                int priorLength = (int)response.Length;
                                 response.Write(buffer, 0, bytes);
-                                if (EndsWith(response, marker))
-                                    return FanTcpResult.Success(Encoding.ASCII.GetString(response.ToArray()));
+                                int frameEnd = FindTerminator(response.GetBuffer(), priorLength, (int)response.Length, marker);
+                                if (frameEnd >= 0)
+                                {
+                                    return FanTcpResult.Success(Encoding.ASCII.GetString(response.GetBuffer(), 0, frameEnd));
+                                }
                             }
                             return FanTcpResult.Failure("Network error: Response exceeds 64 KiB.");
                         }
@@ -152,14 +195,16 @@ namespace FanPlugin.Wrapper
             }
         }
 
-        private static bool EndsWith(MemoryStream stream, byte[] marker)
+        private static int FindTerminator(byte[] data, int start, int end, byte[] marker)
         {
-            if (stream.Length < marker.Length) return false;
-            byte[] buffer = stream.GetBuffer();
-            int offset = (int)stream.Length - marker.Length;
-            for (int i = 0; i < marker.Length; i++)
-                if (buffer[offset + i] != marker[i]) return false;
-            return true;
+            int first = Math.Max(0, start - marker.Length + 1);
+            for (int offset = first; offset <= end - marker.Length; offset++)
+            {
+                int index = 0;
+                while (index < marker.Length && data[offset + index] == marker[index]) index++;
+                if (index == marker.Length) return offset + marker.Length;
+            }
+            return -1;
         }
 
         private static SocketException FindSocketException(Exception exception)

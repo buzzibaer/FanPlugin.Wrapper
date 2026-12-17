@@ -57,51 +57,75 @@ namespace FanPlugin.Wrapper.Tests
         [TestMethod]
         public void ReadResponse_ReassemblesFragmentedAndLargeTerminatedFrame()
         {
-            AssertResponseFrame("c31c400000a4a8c2e3", "a4a8c2e3");
+            AssertResponseFrame("c31c400000", "a4a8c2e3", "a4a8c2e3", true);
+            AssertResponseFrame("c0eeb7c9baa3020000000014cc", "bfb5d2a2", "bfb5d2a2", true);
         }
 
         [TestMethod]
         public void ReadResponse_RejectsEmptyAndTruncatedFrames()
         {
-            AssertResponseFailure("");
-            AssertResponseFailure("partial");
+            AssertResponseFailure("", "a4a8c2e3");
+            AssertResponseFailure("partial", "a4a8c2e3");
+            AssertResponseFailure(new string('x', 64 * 1024), "a4a8c2e3");
         }
 
-        private static void AssertResponseFrame(string request, string ending)
+        [TestMethod]
+        public void ReadResponse_StopsAtFirstTerminatorWhenNextFrameIsCoalesced()
         {
-            string response = new string('x', 2048) + ending;
+            AssertResponseFrame("c31c400000", "a4a8c2e3", "a4a8c2e3", false, "next-partial");
+        }
+
+        [TestMethod]
+        public void ReadResponse_AcceptsFrameExactlyAtMaximumSize()
+        {
+            AssertResponseFrame("c31c400000", "a4a8c2e3", "a4a8c2e3", false, "", 64 * 1024 - 8);
+        }
+
+        private static void AssertResponseFrame(string request, string ending, string marker, bool splitTerminator, string suffix = "", int payloadSize = 2048)
+        {
+            string response = new string('x', payloadSize) + ending;
+            string wireResponse = response + suffix;
             var listener = new TcpListener(IPAddress.Loopback, 0);
+            Task server = null;
+            try
             {
                 listener.Start();
                 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                Task server = Task.Run(() =>
+                server = Task.Run(() =>
                 {
                     using (TcpClient client = listener.AcceptTcpClient())
                     using (NetworkStream stream = client.GetStream())
                     {
-                        byte[] bytes = System.Text.Encoding.ASCII.GetBytes(response);
-                        stream.Write(bytes, 0, 17);
+                        byte[] bytes = System.Text.Encoding.ASCII.GetBytes(wireResponse);
+                        int firstWrite = splitTerminator ? bytes.Length - suffix.Length - 3 : 17;
+                        stream.Write(bytes, 0, firstWrite);
                         stream.Flush();
                         Thread.Sleep(20);
-                        stream.Write(bytes, 17, bytes.Length - 17);
+                        stream.Write(bytes, firstWrite, bytes.Length - firstWrite);
                         Thread.Sleep(500);
                     }
                 });
-                FanTcpResult result = FanTcpTransport.Send("127.0.0.1", port, 1000, 1000, request, true);
+                FanTcpResult result = FanTcpTransport.Send("127.0.0.1", port, 1000, 1000, request, true, marker);
                 Assert.IsTrue(result.Succeeded, result.Error);
                 Assert.AreEqual(response, result.Value);
-                listener.Stop();
                 Assert.IsTrue(server.Wait(2000));
+            }
+            finally
+            {
+                listener.Stop();
+                if (server != null) server.Wait(2000);
             }
         }
 
-        private static void AssertResponseFailure(string response)
+        private static void AssertResponseFailure(string response, string marker)
         {
             var listener = new TcpListener(IPAddress.Loopback, 0);
+            Task server = null;
+            try
             {
                 listener.Start();
                 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                Task server = Task.Run(() =>
+                server = Task.Run(() =>
                 {
                     using (TcpClient client = listener.AcceptTcpClient())
                     using (NetworkStream stream = client.GetStream())
@@ -112,11 +136,15 @@ namespace FanPlugin.Wrapper.Tests
                         if (bytes.Length > 0) stream.Write(bytes, 0, bytes.Length);
                     }
                 });
-                FanTcpResult result = FanTcpTransport.Send("127.0.0.1", port, 1000, 1000, "request", true);
+                FanTcpResult result = FanTcpTransport.Send("127.0.0.1", port, 1000, 1000, "c31c400000", true, marker);
                 Assert.IsFalse(result.Succeeded);
                 Assert.IsNotNull(result.Error);
                 Assert.IsTrue(server.Wait(2000));
+            }
+            finally
+            {
                 listener.Stop();
+                if (server != null) server.Wait(2000);
             }
         }
 

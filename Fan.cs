@@ -3,6 +3,7 @@ using System.Net.Sockets;
 
 namespace FanPlugin.Wrapper
 {
+    [System.Runtime.InteropServices.Guid("1560050c-9f88-3b4d-83ab-ee7fac94a368")]
     public class Fan
     {
         /*
@@ -278,22 +279,30 @@ namespace FanPlugin.Wrapper
         public const int DefaultServerPort = 5233;
 
         /// <summary>Server address used by this Version 2 fan instance.</summary>
-        public string ServerIp { get; set; } = DefaultServerIp;
+        private string serverIp = DefaultServerIp;
+        private int serverPort = DefaultServerPort;
+        private readonly FanPlaybackHistory playbackHistory = new FanPlaybackHistory(DefaultServerIp, DefaultServerPort);
+        public string ServerIp
+        {
+            get { return serverIp; }
+            set { serverIp = value; playbackHistory.EndpointChanged(serverIp, serverPort); }
+        }
         /// <summary>TCP port used by this Version 2 fan instance.</summary>
-        public int ServerPort { get; set; } = DefaultServerPort;
+        public int ServerPort
+        {
+            get { return serverPort; }
+            set { serverPort = value; playbackHistory.EndpointChanged(serverIp, serverPort); }
+        }
         /// <summary>Maximum time to establish a TCP connection, in milliseconds.</summary>
         public int ConnectTimeoutMs { get; set; } = 3000;
         /// <summary>Maximum time for a TCP read or write, in milliseconds.</summary>
         public int SocketTimeoutMs { get; set; } = 3000;
-        private string historyServerIp = DefaultServerIp;
-        private int historyServerPort = DefaultServerPort;
-        private int? previousVideoId;
-        private int? actualVideoId;
         private static String getFileList = "38";
         private static String playlast = "33";
         //private static String powerOff = "94";
         //private static String powerOn = "95";
 
+        [System.Runtime.InteropServices.Guid("363ee5c4-eb43-3edf-964e-be3f8bfe8e77")]
         public struct SharedData { 
             public int actual { get; set; }
             public int last { get; set; }
@@ -312,12 +321,12 @@ namespace FanPlugin.Wrapper
             }
 
             String command = "c0eeb7c9baa3020000000014cc" + playFile + DEFAULT_HAS_2_DATA_LENTH + intTo2Str(parsedVideoId) + end;
-            ResetHistoryForEndpointChange();
             FanTcpResult result = Send(command);
             if (!result.Succeeded) return result.Error;
-            previousVideoId = actualVideoId;
-            actualVideoId = parsedVideoId;
-            return "NEW ID = " + actualVideoId + " Old ID = " + (previousVideoId ?? 0);
+            int previousId;
+            bool hadPrevious = playbackHistory.TryGetActual(out previousId);
+            playbackHistory.Record(parsedVideoId);
+            return "NEW ID = " + parsedVideoId + " Old ID = " + (hadPrevious ? previousId : 0);
         }
 
         public String selectSingleVideoPlaybackMode() { 
@@ -335,7 +344,7 @@ namespace FanPlugin.Wrapper
 
         public String getFileListFromFan() {
             String command = "c0eeb7c9baa3020000000014cc" + getFileList + DEFAULT_NO_DATA_LENTH + end;
-            return connectRead(command);
+            return connectRead(command, end);
         }
 
         public String getApiVersionInfo() {
@@ -350,19 +359,12 @@ namespace FanPlugin.Wrapper
         }
 
         public String playOldFromFan() {
-            ResetHistoryForEndpointChange();
-            if (!previousVideoId.HasValue) return "No previous video ID";
-            String command = "c0eeb7c9baa3020000000014cc" + playFile + DEFAULT_HAS_2_DATA_LENTH + intTo2Str(previousVideoId.Value) + end;
-            return connect(command);
-        }
-
-        private void ResetHistoryForEndpointChange()
-        {
-            if (historyServerPort == ServerPort && string.Equals(historyServerIp, ServerIp, StringComparison.Ordinal)) return;
-            historyServerIp = ServerIp;
-            historyServerPort = ServerPort;
-            previousVideoId = null;
-            actualVideoId = null;
+            int previousId;
+            if (!playbackHistory.TryGetPrevious(out previousId)) return "No previous video ID";
+            String command = "c0eeb7c9baa3020000000014cc" + playFile + DEFAULT_HAS_2_DATA_LENTH + intTo2Str(previousId) + end;
+            FanTcpResult result = Send(command);
+            if (result.Succeeded) playbackHistory.Record(previousId);
+            return result.Succeeded ? result.Value : result.Error;
         }
 
         private FanTcpResult Send(string command)
@@ -394,10 +396,10 @@ namespace FanPlugin.Wrapper
         }
 
 
-        private String connectRead(String message)
+        private String connectRead(String message, String responseTerminator)
         {
             FanTcpResult result = FanTcpTransport.Send(
-                ServerIp, ServerPort, ConnectTimeoutMs, SocketTimeoutMs, message, true);
+                ServerIp, ServerPort, ConnectTimeoutMs, SocketTimeoutMs, message, true, responseTerminator);
             return result.Succeeded ? result.Value : result.Error;
         }
     }

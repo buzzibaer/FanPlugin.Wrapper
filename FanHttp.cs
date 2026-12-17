@@ -9,6 +9,7 @@ using System.Web.Script.Serialization;
 namespace FanPlugin.Wrapper
 {
     /// <summary>HTTP interface for app-controlled SD-card playback on Missyou fans.</summary>
+    [System.Runtime.InteropServices.Guid("915a8650-dfcd-3c57-91ca-c83e69ea1b92")]
     public class FanHttp
     {
         public const string DefaultServerIp = "192.168.4.1";

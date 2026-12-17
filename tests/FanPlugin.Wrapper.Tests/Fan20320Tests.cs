@@ -5,6 +5,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -23,6 +25,43 @@ namespace FanPlugin.Wrapper.Tests
                 Assert.AreEqual("Command successfull", fan.playVideoWithId("5"));
                 server.WaitForCompletion();
                 CollectionAssert.AreEqual(new byte[] { (byte)'B', 1 }, server.SelectionCommand);
+            }
+        }
+
+        [TestMethod]
+        public void PlayVideoWithId_BoundsTotalHandshakeTimeAcrossTrickledHeader()
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            Task server = Task.Run(() =>
+            {
+                using (TcpClient client = listener.AcceptTcpClient())
+                using (NetworkStream stream = client.GetStream())
+                {
+                    ReadExactly(stream, 24);
+                    for (int i = 0; i < 10; i++)
+                    {
+                        try { stream.WriteByte((byte)'x'); }
+                        catch (IOException) { break; }
+                        Thread.Sleep(70);
+                    }
+                }
+            });
+            try
+            {
+                var fan = CreateFan(port);
+                fan.SocketTimeoutMs = 250;
+                var timer = Stopwatch.StartNew();
+                string result = fan.playVideoWithId("1");
+                timer.Stop();
+                StringAssert.StartsWith(result, "Network timeout:");
+                Assert.IsTrue(timer.ElapsedMilliseconds < 1200, "Handshake must have one total deadline.");
+            }
+            finally
+            {
+                listener.Stop();
+                server.Wait(2000);
             }
         }
 

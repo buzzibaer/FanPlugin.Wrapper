@@ -6,6 +6,7 @@ using System.Diagnostics;
 
 namespace FanPlugin.Wrapper
 {
+    [System.Runtime.InteropServices.Guid("4c7c255c-a641-3586-b9d4-227bf57f1583")]
     public class Fan20320
     {
         public const string DefaultServerIp = "192.168.4.1";
@@ -19,7 +20,6 @@ namespace FanPlugin.Wrapper
         private int serverPort = DefaultServerPort;
         private int connectTimeoutMs = 3000;
         private int socketTimeoutMs = 3000;
-        private Stopwatch handshakeTimer;
 
         public string ServerIp
         {
@@ -156,14 +156,11 @@ namespace FanPlugin.Wrapper
                 stream.WriteTimeout = SocketTimeoutMs;
                 byte[] request = System.Text.Encoding.ASCII.GetBytes("C0EEB7C9BAA3C0EEBDF9E5B7");
                 stream.Write(request, 0, request.Length);
-                handshakeTimer = Stopwatch.StartNew();
+                Stopwatch handshakeTimer = Stopwatch.StartNew();
 
                 while (true)
                 {
-                    if (handshakeTimer.ElapsedMilliseconds >= SocketTimeoutMs)
-                        throw new IOException("The file-list handshake timed out.");
-                    stream.ReadTimeout = Math.Max(1, SocketTimeoutMs - (int)handshakeTimer.ElapsedMilliseconds);
-                    byte[] response = ReadFrame();
+                    byte[] response = ReadFrame(handshakeTimer);
                     string[] receivedFiles;
                     if (Fan20320Protocol.TryParseFileList(response, out receivedFiles))
                     {
@@ -183,9 +180,9 @@ namespace FanPlugin.Wrapper
             }
         }
 
-        private byte[] ReadFrame()
+        private byte[] ReadFrame(Stopwatch handshakeTimer)
         {
-            byte[] header = ReadExactly(15);
+            byte[] header = ReadExactly(15, handshakeTimer);
             if (!HasMarker(header, 0, Fan20320Protocol.StartMarker)
                 || header[13] < 99 || header[13] > 117
                 || header[14] < 98 || header[14] > 114)
@@ -204,7 +201,7 @@ namespace FanPlugin.Wrapper
 
             byte[] frame = new byte[frameLength];
             Buffer.BlockCopy(header, 0, frame, 0, header.Length);
-            byte[] remainder = ReadExactly(frameLength - header.Length);
+            byte[] remainder = ReadExactly(frameLength - header.Length, handshakeTimer);
             Buffer.BlockCopy(remainder, 0, frame, header.Length, remainder.Length);
             if (!HasMarker(frame, frameLength - Fan20320Protocol.EndMarker.Length, Fan20320Protocol.EndMarker))
             {
@@ -213,18 +210,15 @@ namespace FanPlugin.Wrapper
             return frame;
         }
 
-        private byte[] ReadExactly(int length)
+        private byte[] ReadExactly(int length, Stopwatch handshakeTimer)
         {
             var data = new byte[length];
             int offset = 0;
             while (offset < length)
             {
-                if (handshakeTimer != null)
-                {
-                    int remaining = SocketTimeoutMs - (int)handshakeTimer.ElapsedMilliseconds;
-                    if (remaining <= 0) throw new IOException("The file-list handshake timed out.");
-                    stream.ReadTimeout = remaining;
-                }
+                int remaining = SocketTimeoutMs - (int)handshakeTimer.ElapsedMilliseconds;
+                if (remaining <= 0) throw new SocketException((int)SocketError.TimedOut);
+                stream.ReadTimeout = remaining;
                 int count = stream.Read(data, offset, length - offset);
                 if (count == 0)
                 {
