@@ -125,6 +125,8 @@ namespace FanPlugin.Wrapper.Tests
 
             StringAssert.Contains(pupScript, "FAN_HARDWARE_VERSION == 20320");
             StringAssert.Contains(pupScript, "FanPlugin.Wrapper.Fan20320");
+            StringAssert.Contains(pupScript, "FAN_HARDWARE_VERSION == 80");
+            StringAssert.Contains(pupScript, "FanPlugin.Wrapper.FanHttp");
         }
 
         [TestMethod]
@@ -134,7 +136,7 @@ namespace FanPlugin.Wrapper.Tests
             string pupScript = File.ReadAllText(Path.Combine(repositoryRoot, "pupscript", "pupscript_js.pup")).Replace("\r\n", "\n");
 
             StringAssert.Contains(pupScript,
-                "if (FAN_HARDWARE_VERSION != 20320) {\n\t\t\t fan.selectSingleVideoPlaybackMode();\n\t\t }");
+                "if (FAN_HARDWARE_VERSION == 2 || FAN_HARDWARE_VERSION == 3) {\n\t\t\t fan.selectSingleVideoPlaybackMode();\n\t\t }");
         }
 
         [TestMethod]
@@ -200,7 +202,9 @@ namespace FanPlugin.Wrapper.Tests
                 using (TcpClient client = listener.AcceptTcpClient())
                 using (NetworkStream stream = client.GetStream())
                 {
-                    CollectionAssert.AreEqual(Fan20320Protocol.BuildCommandFrame(new byte[0]), ReadFrame(stream));
+                    CollectionAssert.AreEqual(
+                        Encoding.ASCII.GetBytes("C0EEB7C9BAA3C0EEBDF9E5B7"),
+                        ReadExactly(stream, 24));
                     HandshakeCount++;
 
                     byte[] response = BuildFileListResponse(files);

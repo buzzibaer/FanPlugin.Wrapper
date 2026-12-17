@@ -151,7 +151,7 @@ namespace FanPlugin.Wrapper
                 stream = client.GetStream();
                 stream.ReadTimeout = SocketTimeoutMs;
                 stream.WriteTimeout = SocketTimeoutMs;
-                byte[] request = Fan20320Protocol.BuildCommandFrame(new byte[0]);
+                byte[] request = System.Text.Encoding.ASCII.GetBytes("C0EEB7C9BAA3C0EEBDF9E5B7");
                 stream.Write(request, 0, request.Length);
 
                 while (true)
