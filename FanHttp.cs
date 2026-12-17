@@ -34,7 +34,8 @@ namespace FanPlugin.Wrapper
             try
             {
                 EnsureSession();
-                IDictionaryResult(Get("/DCIM/" + id.ToString("D6", CultureInfo.InvariantCulture) + ".bin?act=play"));
+                string filename = id.ToString("D6", CultureInfo.InvariantCulture) + ".bin";
+                ParseResponse(Get("/DCIM/" + EncodeName(filename) + "?act=play"));
                 return "Command successfull";
             }
             catch (Exception ex) { Reset(); return NetworkError(ex); }
@@ -45,7 +46,7 @@ namespace FanPlugin.Wrapper
             try
             {
                 EnsureSession();
-                var response = IDictionaryResult(Get("/DCIM"));
+                var response = ParseResponse(Get("/DCIM"));
                 object[] files = response.ContainsKey("files") ? response["files"] as object[] : null;
                 if (files == null) throw new InvalidDataException("Device file list is missing.");
                 var names = new System.Collections.Generic.List<string>();
@@ -65,7 +66,7 @@ namespace FanPlugin.Wrapper
             try
             {
                 EnsureSession();
-                var status = IDictionaryResult(Get("/ctrl/play?action=status"));
+                var status = ParseResponse(Get("/ctrl/play?action=status"));
                 object current;
                 if (status.TryGetValue("current", out current) && current is string)
                     status["current"] = DecodeName((string)current);
@@ -81,8 +82,8 @@ namespace FanPlugin.Wrapper
             if (!IPAddress.TryParse(serverIp, out address) || serverPort < 1 || serverPort > 65535)
                 throw new InvalidOperationException("ServerIp must be a literal IP address and ServerPort must be 1..65535.");
             if (connectTimeoutMs <= 0 || socketTimeoutMs <= 0) throw new InvalidOperationException("Timeout values must be positive.");
-            IDictionaryResult(Get("/ctrl/session"));
-            IDictionaryResult(Get("/info"), allowMissingCode: true);
+            ParseResponse(Get("/ctrl/session"));
+            ParseResponse(Get("/info"), allowMissingCode: true);
             sessionEndpoint = Endpoint;
             sessionReady = true;
         }
@@ -90,7 +91,13 @@ namespace FanPlugin.Wrapper
         private string Endpoint { get { return serverIp + ":" + serverPort.ToString(CultureInfo.InvariantCulture); } }
         private string Get(string path)
         {
-            var request = (HttpWebRequest)WebRequest.Create("http://" + serverIp + ":" + serverPort.ToString(CultureInfo.InvariantCulture) + path);
+            int queryIndex = path.IndexOf('?');
+            var builder = new UriBuilder(Uri.UriSchemeHttp, serverIp, serverPort)
+            {
+                Path = queryIndex < 0 ? path : path.Substring(0, queryIndex),
+                Query = queryIndex < 0 ? string.Empty : path.Substring(queryIndex + 1)
+            };
+            var request = (HttpWebRequest)WebRequest.Create(builder.Uri);
             request.Method = "GET";
             request.Timeout = connectTimeoutMs;
             request.ReadWriteTimeout = socketTimeoutMs;
@@ -102,6 +109,8 @@ namespace FanPlugin.Wrapper
                 using (var input = response.GetResponseStream())
                 using (var output = new MemoryStream())
                 {
+                    if ((int)response.StatusCode < 200 || (int)response.StatusCode >= 300)
+                        throw new InvalidDataException("HTTP " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture));
                     byte[] buffer = new byte[8192];
                     int count;
                     while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
@@ -125,7 +134,7 @@ namespace FanPlugin.Wrapper
             }
         }
 
-        private static System.Collections.Generic.Dictionary<string, object> IDictionaryResult(string json, bool allowMissingCode = false)
+        private static System.Collections.Generic.Dictionary<string, object> ParseResponse(string json, bool allowMissingCode = false)
         {
             var data = Json.DeserializeObject(json) as System.Collections.Generic.Dictionary<string, object>;
             if (data == null) throw new InvalidDataException("Invalid JSON response.");
@@ -146,6 +155,14 @@ namespace FanPlugin.Wrapper
             for (int i = 0; i < bytes.Length; i++)
                 bytes[i] = byte.Parse(hex.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
             return Encoding.GetEncoding(936).GetString(bytes);
+        }
+
+        private static string EncodeName(string name)
+        {
+            byte[] bytes = Encoding.GetEncoding(936).GetBytes(name);
+            var result = new StringBuilder(bytes.Length * 2);
+            foreach (byte value in bytes) result.Append(value.ToString("x2", CultureInfo.InvariantCulture));
+            return result.ToString();
         }
 
         private void Reset() { sessionReady = false; sessionEndpoint = null; }

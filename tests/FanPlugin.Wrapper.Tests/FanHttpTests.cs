@@ -29,10 +29,33 @@ namespace FanPlugin.Wrapper.Tests
                 Assert.AreEqual("{\"code\":0,\"current\":\"D6.bin\",\"state\":\"ing\"}", fan.getPlaybackStatus());
                 Assert.IsTrue(server.Requests.Contains("GET /ctrl/session HTTP/1.1"));
                 Assert.IsTrue(server.Requests.Contains("GET /info HTTP/1.1"));
-                Assert.IsTrue(server.Requests.Contains("GET /DCIM/000005.bin?act=play HTTP/1.1"));
+                Assert.IsTrue(server.Requests.Contains("GET /DCIM/3030303030352e62696e?act=play HTTP/1.1"));
                 Assert.IsTrue(server.Requests.Contains("GET /DCIM HTTP/1.1"));
                 Assert.IsTrue(server.Requests.Contains("GET /ctrl/play?action=status HTTP/1.1"));
                 Assert.IsFalse(server.Requests.Contains("POST "));
+            }
+        }
+
+        [TestMethod]
+        public void PlaybackReturnsErrorWhenDeviceRejectsCommand()
+        {
+            using (var server = new LoopbackServer())
+            {
+                server.BodyFor = path => path == "/DCIM/3030303030352e62696e?act=play"
+                    ? "{\"code\":2}" : "{\"code\":0,\"files\":[]}";
+                var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
+                StringAssert.StartsWith(fan.playVideoWithId("5"), "Network error:");
+            }
+        }
+
+        [TestMethod]
+        public void RedirectResponseIsNotAcceptedAsJsonSuccess()
+        {
+            using (var server = new LoopbackServer())
+            {
+                server.StatusCode = 302;
+                var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
+                StringAssert.StartsWith(fan.getPlaybackStatus(), "Network error:");
             }
         }
 
