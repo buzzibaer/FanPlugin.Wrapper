@@ -25,7 +25,7 @@ namespace FanPlugin.Wrapper.Tests
             {
                 var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
                 Assert.AreEqual("Command successfull", fan.playVideoWithId("5"));
-                Assert.AreEqual("[\"a.bin\",\"你好.bin\"]", fan.getFileListFromFan());
+                Assert.AreEqual("[\"a.bin\",\"你好.bin\",\"000005.bin\"]", fan.getFileListFromFan());
                 Assert.AreEqual("{\"code\":0,\"current\":\"D6.bin\",\"state\":\"ing\"}", fan.getPlaybackStatus());
                 Assert.IsTrue(server.Requests.Contains("GET /ctrl/session HTTP/1.1"));
                 Assert.IsTrue(server.Requests.Contains("GET /info HTTP/1.1"));
@@ -37,12 +37,42 @@ namespace FanPlugin.Wrapper.Tests
         }
 
         [TestMethod]
+        public void PlaybackByIdRejectsMissingFileWithoutSendingPlay()
+        {
+            using (var server = new LoopbackServer())
+            {
+                server.BodyFor = path => path == "/DCIM"
+                    ? "{\"code\":0,\"files\":[\"3035616e676c6572666973682e62696e\"]}"
+                    : "{\"code\":0}";
+                var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
+                Assert.AreEqual("File not found on fan: 000005.bin", fan.playVideoWithId("5"));
+                Assert.IsTrue(server.Requests.Contains("GET /DCIM HTTP/1.1"));
+                Assert.IsFalse(server.Requests.Contains("?act=play"));
+            }
+        }
+
+        [TestMethod]
+        public void PlaybackByNameUsesExactNameIncludingSpaces()
+        {
+            using (var server = new LoopbackServer())
+            {
+                server.BodyFor = path => path == "/DCIM"
+                    ? "{\"code\":0,\"files\":[\"303277696e65202e62696e\"]}"
+                    : "{\"code\":0}";
+                var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
+                Assert.AreEqual("Command successfull", fan.playVideoWithName("02wine .bin"));
+                Assert.IsTrue(server.Requests.Contains("GET /DCIM/303277696e65202e62696e?act=play HTTP/1.1"));
+                Assert.AreEqual("File not found on fan: 02Wine .bin", fan.playVideoWithName("02Wine .bin"));
+            }
+        }
+
+        [TestMethod]
         public void PlaybackReturnsErrorWhenDeviceRejectsCommand()
         {
             using (var server = new LoopbackServer())
             {
                 server.BodyFor = path => path == "/DCIM/3030303030352e62696e?act=play"
-                    ? "{\"code\":2}" : "{\"code\":0,\"files\":[]}";
+                    ? "{\"code\":2}" : "{\"code\":0,\"files\":[\"3030303030352e62696e\"]}";
                 var fan = new FanHttp { ServerIp = "127.0.0.1", ServerPort = server.Port };
                 StringAssert.StartsWith(fan.playVideoWithId("5"), "Network error:");
             }
@@ -148,7 +178,7 @@ namespace FanPlugin.Wrapper.Tests
                         string path = request.Split(' ')[1];
                         string body = BodyFor != null ? BodyFor(path) : StatusCode == 503 ? "unavailable"
                             : path == "/ctrl/session" || path == "/info" ? "{\"code\":0}"
-                            : path == "/DCIM" ? "{\"code\":0,\"files\":[\"612e62696e\",\"c4e3bac32e62696e\"]}"
+                            : path == "/DCIM" ? "{\"code\":0,\"files\":[\"612e62696e\",\"c4e3bac32e62696e\",\"3030303030352e62696e\"]}"
                             : path == "/ctrl/play?action=status" ? "{\"code\":0,\"current\":\"44362e62696e\",\"state\":\"ing\"}"
                             : "{\"code\":0}";
                         byte[] payload = System.Text.Encoding.UTF8.GetBytes(body);

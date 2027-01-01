@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -32,10 +33,22 @@ namespace FanPlugin.Wrapper
         {
             int id;
             if (!FanVideoId.TryParse(videoID, out id)) return "Invalid videoID";
+            return playVideoWithName(id.ToString("D6", CultureInfo.InvariantCulture) + ".bin");
+        }
+
+        [System.Runtime.InteropServices.ComVisible(false)]
+        public string playVideoWithName(string filename)
+        {
+            if (string.IsNullOrWhiteSpace(filename) || filename == "." || filename == ".."
+                || filename.IndexOfAny(new[] { '/', '\\', '\0' }) >= 0)
+                return "Invalid file name";
+
             try
             {
                 EnsureSession();
-                string filename = id.ToString("D6", CultureInfo.InvariantCulture) + ".bin";
+                if (!ReadFileNames().Contains(filename))
+                    return "File not found on fan: " + filename;
+
                 ParseResponse(Get("/DCIM/" + EncodeName(filename) + "?act=play"));
                 return "Command successfull";
             }
@@ -47,19 +60,24 @@ namespace FanPlugin.Wrapper
             try
             {
                 EnsureSession();
-                var response = ParseResponse(Get("/DCIM"));
-                object[] files = response.ContainsKey("files") ? response["files"] as object[] : null;
-                if (files == null) throw new InvalidDataException("Device file list is missing.");
-                var names = new System.Collections.Generic.List<string>();
-                foreach (object file in files)
-                {
-                    string encoded = file as string;
-                    if (encoded == null) throw new InvalidDataException("Invalid device file entry.");
-                    names.Add(DecodeName(encoded));
-                }
-                return Json.Serialize(names);
+                return Json.Serialize(ReadFileNames());
             }
             catch (Exception ex) { Reset(); return NetworkError(ex); }
+        }
+
+        private List<string> ReadFileNames()
+        {
+            var response = ParseResponse(Get("/DCIM"));
+            object[] files = response.ContainsKey("files") ? response["files"] as object[] : null;
+            if (files == null) throw new InvalidDataException("Device file list is missing.");
+            var names = new List<string>();
+            foreach (object file in files)
+            {
+                string encoded = file as string;
+                if (encoded == null) throw new InvalidDataException("Invalid device file entry.");
+                names.Add(DecodeName(encoded));
+            }
+            return names;
         }
 
         public string getPlaybackStatus()

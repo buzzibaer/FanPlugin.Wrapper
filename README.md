@@ -37,7 +37,7 @@ All four implementations default to `192.168.4.1`. The PupScript selector choose
 - **Fan20320:** Click **Play Video**. The wrapper fetches the list automatically and caches it for the TCP session. Reconnect after changing the SD card contents.
 - **FanHttp:** Try **Get File List**, then **Get Playback Status** for a snapshot of the current playback. If the list includes `000005.bin`, try **Play Video** with ID `5`.
 
-> **Hardware status:** Fan V2 is the original implementation. `FanV3`, `Fan20320` and `FanHttp` have not been verified on physical hardware. Missyou MS4 owners can try FanHttp and share results in [issue #2](https://github.com/buzzibaer/FanPlugin.Wrapper/issues/2).
+> **Hardware status:** A Missyou MS4 owner [confirmed](https://github.com/buzzibaer/FanPlugin.Wrapper/issues/2#issuecomment-8266364134) that FanHttp at `192.168.4.1:80` could list files, read playback status and switch videos with six-digit `.bin` filenames in Tester 1.4.0. PupScript on that cabinet is still unverified. `FanV3` and `Fan20320` have not been verified on physical hardware.
 
 ## Configuring the fan to static IP
 
@@ -73,6 +73,8 @@ Keep the tester's **Server IP** set to the fan's address (`192.168.4.1`). If you
 Use the manufacturer's software to prepare compatible media. The wrapper only selects existing files; it does not convert or upload videos.
 
 Use IDs **0–99** in PupScript. For Fan20320 and FanHttp, name files with six digits, including leading zeros, followed by `.bin`: `000003.bin`, `000005.bin`, `000006.bin`. Pass `5` for `000005.bin`. For V2 and V3, confirm the device's numeric mapping in the tester before assigning events.
+
+The current source checks that the exact FanHttp filename is in the device's file list before sending a playback request. A name such as `05anglerfish.bin` does not match ID `5`.
 
 <details>
 <summary>Show example filenames on the original SD card</summary>
