@@ -74,7 +74,7 @@ Use the manufacturer's software to prepare compatible media. The wrapper only se
 
 Use IDs **0–99** in PupScript. For Fan20320 and FanHttp, name files with six digits, including leading zeros, followed by `.bin`: `000003.bin`, `000005.bin`, `000006.bin`. Pass `5` for `000005.bin`. For V2 and V3, confirm the device's numeric mapping in the tester before assigning events.
 
-The current source checks that the exact FanHttp filename is in the device's file list before sending a playback request. A name such as `05anglerfish.bin` does not match ID `5`.
+Starting with Wrapper 0.5.2, FanHttp checks that the exact filename is in the device's file list before sending a playback request. A name such as `05anglerfish.bin` does not match ID `5`. To test that file without renaming it, use **Play Selected File** in Tester 1.6.0 or later.
 
 <details>
 <summary>Show example filenames on the original SD card</summary>
